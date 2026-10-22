@@ -63,9 +63,12 @@
   WM log shows placed=1, zero "floated homgb-tray" after restart.
   FIX: sApplied :: Map String (Rectangle, Window); moved compares
   rect AND window object. tests/headless-restart-repro.sh asserts it
-  (2 floats across a restart); headless-dbus.sh 9/9 still pass. The
-  fix needs the WM rebuilt + RE-LOGIN (mid-session WM swap wedges
-  river).
+  (2 floats across a restart); headless-dbus.sh 9/9 still pass.
+  LANDED 2026-10-22: homgb a7db8e8, fork e613a80, nix.config 9c80f82
+  (pin e613a80), nixos-rebuild switch DONE — the running session keeps
+  the old WM until RE-LOGIN (mid-session WM swap wedges river; the
+  session wrapper recompiles ~/.config/xmonad-river/xmonad.hs against
+  the new ghcEnv at login).
 - OPEN: the WM's river-event delivery stalls for MINUTES (window
   announced / closed events arriving in multi-minute-late bursts;
   overnight instance's surfaces never announced while dbus and the
