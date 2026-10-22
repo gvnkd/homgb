@@ -131,6 +131,10 @@ barUpkeep wc bu = do
         [ WinInfo (fromIntegral (pseudoOf Map.! ident)) title
         | (ident, title, appId, wWs, _) <- wins
         , wWs == currentWs
+        , not (T.null title)
+          -- the WM reports unknown titles as "" (e.g. between map and
+          -- the title event): parity with the X11 EWMH filter, and a
+          -- "" label must never reach the bar's text measurement
         , not (isOwn appId)
         ]
       focusedXid =

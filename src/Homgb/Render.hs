@@ -35,7 +35,7 @@ import Foreign.Storable (poke)
 import System.IO (hPutStrLn, hFlush, stderr)
 import System.Environment (lookupEnv)
 
-import DearImGui hiding (image, begin, x, y, w)
+import DearImGui hiding (image, begin, x, y, w, calcTextSize)
 import qualified DearImGui.Raw as Raw
   (sameLine, spacing, begin, pushStyleColor, setNextWindowPos
   , setNextWindowSize, showMetricsWindow, separator
@@ -45,7 +45,7 @@ import qualified DearImGui.Raw.DrawList as DrawList
 import Homgb.Backend (BarUpkeep(..), bkBarActions, bkBarUpkeep
   , bkHideSurface, bkMoveSurface, bkPollPointer, bkPressEdge
   , bkShowSurface, bkUpdateStrut)
-import Homgb.Bar (BarSection(..))
+import Homgb.Bar (BarSection(..), safeCalcTextSize)
 import Homgb.Battery (pollBattery)
 import Homgb.Config (Config(..))
 import Homgb.GL.Texture
@@ -390,9 +390,9 @@ drawTooltipSurface app = do
       -- fully analytic sizing: auto-fit heights cannot be read
       -- mid-frame reliably, so compute the wrapped height ourselves
       lineWs <- mapM (\l -> do
-        ImVec2 w _ <- calcTextSize l True 0
+        ImVec2 w _ <- safeCalcTextSize l
         return w) lines'
-      ImVec2 _ lineH <- calcTextSize "A" True 0
+      ImVec2 _ lineH <- safeCalcTextSize "A"
       let maxLine = maximum (0 : lineWs)
           winW = min 420 (maxLine + 2 * thTrayPadX theme)
           availW = max 1 (winW - 2 * thTrayPadX theme)
@@ -481,7 +481,7 @@ drawVolumeOsd app = do
           bkMoveSurface (appBackend app) surf x y
           let pct = round (volLevel st * 100) :: Int
               pctTxt = T.pack (show pct <> "%")
-          ImVec2 pctW pctH <- calcTextSize pctTxt True 0
+          ImVec2 pctW pctH <- safeCalcTextSize pctTxt
           withImVec4 (thVolBg theme) $ \bgPtr ->
             withImVec2 (ImVec2 0 0) $ \posPtr ->
             withImVec2 (ImVec2 (fromIntegral w) (fromIntegral h))

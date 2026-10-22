@@ -29,7 +29,7 @@ import DBus.Internal.Types (BusName(..))
 import qualified StatusNotifier.Item.Client as I
 import StatusNotifier.Host.Service (ItemInfo(..))
 
-import DearImGui hiding (image, begin, w)
+import DearImGui hiding (image, begin, w, calcTextSize)
 import qualified DearImGui.Raw as Raw
   (imageButton, begin, setNextWindowPos, setNextWindowSize, pushStyleColor
   , pushStyleVar, popStyleVar, getMousePos, dummy, setCursorPos)
@@ -40,7 +40,7 @@ import Homgb.Bar
   , renderWorkspaces
   , measureWorkspaces, measureWinButtons, renderSep, sepWidth
   , centerCursorY
-  , sameLineS, framePadX, framePadY )
+  , sameLineS, framePadX, framePadY, safeCalcTextSize )
 import Homgb.Battery
   ( BatteryEnv(..), BatteryState(..), batteryLabel, batteryTooltip )
 import Homgb.Config (Config(..))
@@ -388,7 +388,7 @@ renderTrayBar env textures config theme kbEnv mBat mainFont mBar mHdr surfSize
             Nothing -> return 0
             Just t -> do
               let capped = capTitleChars (configBarTitleMax config) t
-              ImVec2 tw _ <- calcTextSize capped True 0
+              ImVec2 tw _ <- safeCalcTextSize capped
               return tw
         Nothing -> return 0
       let n = length items + nEmbed
@@ -396,10 +396,10 @@ renderTrayBar env textures config theme kbEnv mBat mainFont mBar mHdr surfSize
             else fromIntegral n * (btn + 2 * framePadX)
                    + fromIntegral (n - 1) * traySpacing
       clockW <- do
-        ImVec2 w _ <- calcTextSize "00:00" True 0
+        ImVec2 w _ <- safeCalcTextSize "00:00"
         return w
       dateW <- do
-        ImVec2 w _ <- calcTextSize "00.00" True 0
+        ImVec2 w _ <- safeCalcTextSize "00.00"
         return w
       sw <- sepWidth
       let hasWs = wsW > 0
@@ -432,7 +432,7 @@ renderTrayBar env textures config theme kbEnv mBat mainFont mBar mHdr surfSize
         s <- readTVarIO (kbUiState kb)
         let code = T.toUpper (T.take 2 (currentLayout s))
         if T.null code then return 0 else do
-          ImVec2 tw _ <- calcTextSize code True 0
+          ImVec2 tw _ <- safeCalcTextSize code
           return (tw + 2 * framePadX)
       _ -> return 0
 
@@ -496,7 +496,7 @@ renderRow env textures config theme kbEnv mBat mainFont mBar mHdr items embeds i
               sameLineS 0
               renderSep theme rowH
               sameLineS 0
-            ImVec2 tw th <- calcTextSize fitted True 0
+            ImVec2 tw th <- safeCalcTextSize fitted
             ImVec2 tx ty0 <- getCursorPos
             centerCursorY theme rowH th
             text fitted
@@ -577,7 +577,7 @@ renderBattery env mBat theme gap follow winPos = case mBat of
         text label
         popStyleColor 1
       offerTooltip env "battery" (batteryTooltip s) winPos
-      ImVec2 tw _ <- calcTextSize label True 0
+      ImVec2 tw _ <- safeCalcTextSize label
       return tw
   Nothing -> return 0
 
@@ -589,7 +589,7 @@ measureBattery mBat = case mBat of
   Just be -> do
     s <- readTVarIO (batState be)
     if not (batPresent s) then return 0 else do
-      ImVec2 tw _ <- calcTextSize (batteryLabel s) True 0
+      ImVec2 tw _ <- safeCalcTextSize (batteryLabel s)
       return tw
   Nothing -> return 0
 
@@ -619,11 +619,11 @@ renderIndicator env kbEnv indicatorOn theme gap mainFont btn follow winPos =
             then return target
             else do
               pushFontWithSize (Font (castPtr mainFont)) (CFloat target)
-              ImVec2 _ th0 <- calcTextSize code True 0
+              ImVec2 _ th0 <- safeCalcTextSize code
               popFont
               return (if th0 > 0 then target * target / th0 else target)
         when haveFont $ pushFontWithSize (Font (castPtr mainFont)) (CFloat indSize)
-        ImVec2 tw _ <- calcTextSize code True 0
+        ImVec2 tw _ <- safeCalcTextSize code
         -- same widget style as the rest of the bar: transparent
         -- button, subtle hover tint (the default Button color is the
         -- light-blue ImGui style)

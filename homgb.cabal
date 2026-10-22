@@ -62,7 +62,8 @@ library
                      , time
                      , dbus >= 1.2 && < 2
                      , X11
-                     , status-notifier-item >= 0.3.2.16 && < 0.4
+                      , status-notifier-item >= 0.3.2.16 && < 0.4
+                      , hslogger
                      , yaml
                      , aeson
                      , JuicyPixels >= 3.3 && < 3.4

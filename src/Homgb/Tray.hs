@@ -25,6 +25,7 @@ import Graphics.GL (GLuint)
 import Graphics.X11.Xlib (Display)
 import Graphics.X11.Xlib.Display (openDisplay)
 import System.IO (hPutStrLn, stderr)
+import System.Log.Logger (updateGlobalLogger, setLevel, Priority(EMERGENCY))
 
 import DBus
 import DBus.Client (Client, call, connectSession, matchAny)
@@ -100,6 +101,14 @@ data TrayEnv = TrayEnv
 
 startTray :: IO () -> IO TrayEnv
 startTray wake = do
+  -- the status-notifier-item library logs through hslogger, whose
+  -- default root handler is a BARE-format stderr stream: the host's
+  -- internal watcher-registration race (retried internally, harmless)
+  -- prints a raw one-line MethodError dump on every startup. Raise its
+  -- loggers above ERROR — homgb reports tray failures itself, with
+  -- context.
+  updateGlobalLogger "StatusNotifier.Host.Service" (setLevel EMERGENCY)
+  updateGlobalLogger "StatusNotifier.Watcher.Service" (setLevel EMERGENCY)
   tState <- newTVarIO $ TrayState [] 0
   textures <- newTVarIO Map.empty
   menus <- newMenus

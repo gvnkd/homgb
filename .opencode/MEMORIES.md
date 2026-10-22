@@ -17,6 +17,68 @@
 
 # homgb
 
+## SIGSEGV in ImGui::FindRenderedTextEnd + panel center-float (2026-10-22)
+
+- CRASH ROOT CAUSE (core-verified via coredumpctl+gdb): ANY empty Text
+  reaching DearImGui.calcTextSize SIGSEGVs. Chain: Data.Text.Foreign
+  .withCStringLen = unsafeUseAsCStringLen (encodeUtf8 t); an EMPTY
+  ByteString has a NULL buffer → Raw.calcTextSize nullPtr nullPtr →
+  CalcTextSize(NULL,NULL) → FindRenderedTextEnd derefs rdi=0. Core
+  backtrace: FindRenderedTextEnd+41 ← CalcTextSize ←
+  inline_c_DearImGui_Raw_262; rsi=-1 = the C++ (char*)-1 text_end
+  sentinel, the give-away of a NULL text_end arg. Triggers: empty
+  window title on Wayland (WM reports unknown titles as ""; X11 path
+  filtered T.null titles at Bar.hs, Wayland barUpkeep DIDN'T), empty
+  tooltip line, etc. FIX: Homgb.Bar.safeCalcTextSize (returns
+  ImVec2 0 0 for "", all 27 callsites route through it, all imported
+  DearImGui hiding calcTextSize) + T.null title filter in
+  Backend/Wayland.barUpkeep (parity with X11). ImVec2 constructors
+  are exported from DearImGui.
+- SED SELF-RECURSION BUG (cost a debugging round): a sed converting
+  `calcTextSize x True 0` → `safeCalcTextSize x` ALSO rewrote the
+  call inside safeCalcTextSize's own definition → unbounded self-tail-
+  call compiled fine and spun at 100% CPU (gdb: jg back to the
+  function info, main thread state R), starving dbus-haskell dispatch
+  (SNI host never came up, busctl calls timed out, NO PlaceSurface
+  ever sent — an instance in this state looks like the "adoption
+  stall" below). Never sed-rename a function before checking the
+  definition site; call the hidden original via `import qualified
+  DearImGui` + local alias calcTextSizeRaw.
+- hslogger GOTCHA: hslogger's root logger ships a DEFAULT stderr
+  streamHandler with nullFormatter (BARE message, no logger name) —
+  the status-notifier-item lib logs its benign startup watcher race
+  (UnknownObject, retried internally) at ERROR → the unexplained bare
+  `MethodError {...}` line at every startup. Silenced in Tray.startTray
+  via updateGlobalLogger "StatusNotifier.Host.Service"/
+  "StatusNotifier.Watcher.Service" (setLevel EMERGENCY); needs the
+  hslogger build-depends entry.
+- CENTER-FLOAT AFTER RESTART (fork fix, xmonad-river DBus.hs
+  uncommitted): node xmonad.hs manageHook floats every "homgb-*"
+  titled window AT MANAGE TIME (doFloat) → floatLocation's
+  no-placement branch CENTERS it. applySurfaces then skipped the
+  re-float: needsFloat=False (already floated) and moved=False
+  because sApplied (change-suppression) was keyed by appId ONLY and
+  survived the panel process — a restarted homgb re-sends the same
+  rect → never re-placed → bar floats centered forever. Live-proven:
+  WM log shows placed=1, zero "floated homgb-tray" after restart.
+  FIX: sApplied :: Map String (Rectangle, Window); moved compares
+  rect AND window object. tests/headless-restart-repro.sh asserts it
+  (2 floats across a restart); headless-dbus.sh 9/9 still pass. The
+  fix needs the WM rebuilt + RE-LOGIN (mid-session WM swap wedges
+  river).
+- OPEN: the WM's river-event delivery stalls for MINUTES (window
+  announced / closed events arriving in multi-minute-late bursts;
+  overnight instance's surfaces never announced while dbus and the
+  1Hz seq heartbeat stayed alive — the "adoption stall" the
+  headless-restart-repro.sh header describes). Wedge is in the WM's
+  river I/O path; intermittent; not fixed. Session log timestamps
+  are UTC; local is +04 — coredumpctl times are LOCAL (a 4h
+  "coincidence" cost a timeline reconstruction).
+- wayland-session.log is ~300MB/4M lines with XMONAD_RIVER_DEBUG=1
+  (applySurfaces line every second forever — sSurfaces placements
+  are never cleared, want=N persists after the panel dies). Read it
+  with rg + `tail -n +OFFSET`, never plain grep.
+
 ## Wayland layout switching via CapsLock (2026-10-06, fork uncommitted)
 
 - NO RIVER PATCH NEEDED: river 0.4.5 already ships river-xkb-config-v1

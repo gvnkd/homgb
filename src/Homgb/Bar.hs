@@ -42,6 +42,7 @@ module Homgb.Bar
   , sameLineS
   , framePadX
   , framePadY
+  , safeCalcTextSize
   ) where
 
 import Control.Concurrent (forkIO)
@@ -75,7 +76,8 @@ import System.IO (hPutStrLn, stderr)
 
 import Homgb.WMProps (installErrorHandler)
 
-import DearImGui hiding (begin, w)
+import DearImGui hiding (begin, w, calcTextSize)
+import qualified DearImGui
 import qualified DearImGui.Raw as Raw
   (pushStyleColor, textColored, setCursorPos, dummy)
 
@@ -295,7 +297,7 @@ renderClockWidget theme gap follow = do
     Raw.pushStyleColor ImGuiCol_Text colPtr
     text label
     popStyleColor 1
-  ImVec2 tw _ <- calcTextSize label True 0
+  ImVec2 tw _ <- safeCalcTextSize label
   return tw
 
 -- | Render the date widget ("dd.mm") at the current cursor position,
@@ -311,13 +313,13 @@ renderDateWidget theme gap follow = do
     Raw.pushStyleColor ImGuiCol_Text colPtr
     text label
     popStyleColor 1
-  ImVec2 tw _ <- calcTextSize label True 0
+  ImVec2 tw _ <- safeCalcTextSize label
   return tw
 
 -- | Truncate a title to fit a pixel budget (window-title-max).
 fitTitleWidth :: Float -> T.Text -> IO T.Text
 fitTitleWidth maxPx t = do
-  ImVec2 w _ <- calcTextSize t True 0
+  ImVec2 w _ <- safeCalcTextSize t
   if w <= maxPx
     then return t
     else go (T.length t `div` 2)
@@ -325,7 +327,7 @@ fitTitleWidth maxPx t = do
     go 0 = return "…"
     go n = do
       let cand = T.take n t <> "…"
-      ImVec2 w _ <- calcTextSize cand True 0
+      ImVec2 w _ <- safeCalcTextSize cand
       if w <= maxPx
         then grow n cand
         else go (n `div` 2)
@@ -335,7 +337,7 @@ fitTitleWidth maxPx t = do
         then return cand
         else do
           let cand' = T.take n' t <> "…"
-          ImVec2 w _ <- calcTextSize cand' True 0
+          ImVec2 w _ <- safeCalcTextSize cand'
           if w <= maxPx then grow n' cand' else return cand
 
 -- | Character cap for the title widget (bar.window-title-max): the
@@ -435,7 +437,7 @@ renderWinButtons acts st config theme rowH withSep = do
 -- default text color. Returns (width, clicked).
 barItem :: Theme -> Float -> T.Text -> T.Text -> Bool -> IO (Float, Bool)
 barItem theme rowH key label active = do
-  ImVec2 tw th <- calcTextSize label True 0
+  ImVec2 tw th <- safeCalcTextSize label
   let w = tw + 2 * framePadX
   ImVec2 x0 y0 <- getCursorPos
   clicked <- invisibleButton key (ImVec2 w rowH) ImGuiButtonFlags_None
@@ -457,7 +459,7 @@ barItem theme rowH key label active = do
 -- | Width of one bar item (text + click-target padding).
 barItemWidth :: T.Text -> IO Float
 barItemWidth label = do
-  ImVec2 tw _ <- calcTextSize label True 0
+  ImVec2 tw _ <- safeCalcTextSize label
   return (tw + 2 * framePadX)
 
 -- | The vertical separator label (spaces included, so items need no
@@ -470,7 +472,7 @@ sepLabel = " | "
 -- of the given height.
 renderSep :: Theme -> Float -> IO ()
 renderSep theme rowH = do
-  ImVec2 sw th <- calcTextSize sepLabel True 0
+  ImVec2 sw th <- safeCalcTextSize sepLabel
   ImVec2 cx cy0 <- getCursorPos
   centerCursorY theme rowH th
   withImVec4 (thBarSeparator theme) $ \colPtr ->
@@ -483,7 +485,7 @@ renderSep theme rowH = do
 
 sepWidth :: IO Float
 sepWidth = do
-  ImVec2 w _ <- calcTextSize sepLabel True 0
+  ImVec2 w _ <- safeCalcTextSize sepLabel
   return w
 
 -- | Move the cursor so the next widget of height h is vertically
@@ -523,6 +525,25 @@ measureWinButtons st config = do
 framePadX, framePadY :: Float
 framePadX = 4
 framePadY = 4
+
+-- | Text measurement that survives an EMPTY label.
+-- @DearImGui.calcTextSize@ marshals Text through Data.Text.Foreign
+-- (unsafeUseAsCStringLen of an encoded ByteString); an empty ByteString
+-- has a NULL buffer, so @CalcTextSize(NULL, NULL)@ reaches ImGui and
+-- FindRenderedTextEnd derefs the null pointer — SIGSEGV (verified in a
+-- core dump: rdi=0 in FindRenderedTextEnd). Window titles, tooltip
+-- lines and layout codes can all legitimately be "", so every dynamic
+-- label funnels through here. All call sites pass (True, 0) anyway.
+safeCalcTextSize :: T.Text -> IO ImVec2
+safeCalcTextSize t
+  | T.null t = return (ImVec2 0 0)
+  | otherwise = calcTextSizeRaw t True 0
+
+-- the unqualified name is hidden from the DearImGui import (every
+-- other use in this module goes through safeCalcTextSize); give the
+-- original a local alias so the wrapper has something safe to call.
+calcTextSizeRaw :: T.Text -> Bool -> Float -> IO ImVec2
+calcTextSizeRaw = DearImGui.calcTextSize
 
 -- | dear-imgui's sameLine binds @SameLine()@ without the spacing
 -- argument; go through the shim for theme-controlled gaps.

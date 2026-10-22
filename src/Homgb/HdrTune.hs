@@ -29,12 +29,12 @@ import Control.Monad (when)
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Text.Read (double)
-import DearImGui hiding (begin, w)
+import DearImGui hiding (begin, w, calcTextSize)
 import qualified DearImGui.Raw as Raw
 import Foreign.C.Types (CBool(..), CFloat(..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Storable (peek, poke)
-import Homgb.Bar (framePadX, framePadY, sameLineS)
+import Homgb.Bar (framePadX, framePadY, sameLineS, safeCalcTextSize)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 
@@ -86,10 +86,10 @@ newHdrTune = do
 -- uses). `gap` is the inter-widget spacing (tray spacing).
 hdrTuneWidth :: Float -> IO Float
 hdrTuneWidth gap = do
-  ImVec2 hw hh <- calcTextSize "HDR" True 0
-  ImVec2 tw _ <- calcTextSize "tgt" True 0
-  ImVec2 sw _ <- calcTextSize "sdr" True 0
-  ImVec2 bw _ <- calcTextSize "bt2446a" True 0
+  ImVec2 hw hh <- safeCalcTextSize "HDR"
+  ImVec2 tw _ <- safeCalcTextSize "tgt"
+  ImVec2 sw _ <- safeCalcTextSize "sdr"
+  ImVec2 bw _ <- safeCalcTextSize "bt2446a"
   let sq = hh + 2 * framePadY
       checkW = sq + 4 + hw
       sliderW lblW = 90 + 4 + lblW

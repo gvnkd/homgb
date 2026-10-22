@@ -37,7 +37,7 @@ import Graphics.X11.Xlib.Misc (queryPointer)
 import DBus.Client (Client)
 import DBus.Internal.Types (BusName(..), ObjectPath)
 
-import DearImGui hiding (begin, x, y, w, size)
+import DearImGui hiding (begin, x, y, w, size, calcTextSize)
 import qualified DearImGui.Raw as Raw (begin, separator, getMousePos
   , setNextWindowSize
                                        , setNextWindowPos, pushStyleColor
@@ -45,7 +45,7 @@ import qualified DearImGui.Raw as Raw (begin, separator, getMousePos
 
 import StatusNotifier.Host.Service (ItemInfo(..))
 
-import Homgb.Bar (framePadY)
+import Homgb.Bar (framePadY, safeCalcTextSize)
 import Homgb.Theme (Theme(..))
 import Homgb.Tray.Menu.Client
 import Homgb.Tray.Menu.Tree
@@ -77,7 +77,7 @@ menuRows root = concatMap (row 0) (lnChildren root)
 -- widget (lineH + 2*framePadY); 4px item spacing BETWEEN rows.
 measureMenu :: Theme -> Maybe LayoutNode -> IO (Float, Float)
 measureMenu theme mTree = do
-  ImVec2 _ lineH <- calcTextSize "A" True 0
+  ImVec2 _ lineH <- safeCalcTextSize "A"
   let rows = maybe [] menuRows mTree
       labelOf n
         | menuItemIsSeparator n = ""
