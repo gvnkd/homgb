@@ -59,6 +59,15 @@ import SDL3.Sys.Events
   , pattern SDL_EVENT_QUIT
   , pattern SDL_EVENT_WINDOW_MOUSE_ENTER
   , pattern SDL_EVENT_WINDOW_MOUSE_LEAVE
+  , pattern SDL_EVENT_DISPLAY_ADDED
+  , pattern SDL_EVENT_DISPLAY_REMOVED
+  , pattern SDL_EVENT_DISPLAY_MOVED
+  , pattern SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED
+  , pattern SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
+  , pattern SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED
+  , pattern SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED
+  , pattern SDL_EVENT_WINDOW_DISPLAY_CHANGED
+  , pattern SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
   )
 import SDL3.Sys.Init (init, quit, pattern SDL_INIT_VIDEO)
 import SDL3.Sys.Properties
@@ -196,16 +205,19 @@ pumpEvents routes = alloca @SDL_Event $ \ev -> drain ev False
               drain ev sawQuit
 
 -- | Block up to the given number of milliseconds for events, then drain
--- the queue. Returns (sawQuit, sawAnyEvent, hoverEdges): when the timeout
--- elapses with no events the first two are False and the caller can skip
--- rendering entirely (render-on-wake; the idle CPU stays blocked in SDL).
--- `userEv` is a registered SDL_EVENT_USER type used by other threads to
--- wake the loop on state changes; it is counted as an event but not
--- routed to an ImGui context. hoverEdges is the list of
--- (windowID, entered) for WINDOW_MOUSE_ENTER/LEAVE events this drain —
--- hover-focus surfaces (notification popups) act on it.
+-- the queue. Returns (sawQuit, sawAnyEvent, sawDisplay, hoverEdges):
+-- when the timeout elapses with no events the first three are False and
+-- the caller can skip rendering entirely (render-on-wake; the idle CPU
+-- stays blocked in SDL). `userEv` is a registered SDL_EVENT_USER type
+-- used by other threads to wake the loop on state changes; it is
+-- counted as an event but not routed to an ImGui context. sawDisplay is
+-- True when a display-output event arrived (output added/removed/moved,
+-- mode or content-scale changed — e.g. `wlr-randr --scale 1.5`): the
+-- caller re-reads its monitor geometry in response. hoverEdges is the
+-- list of (windowID, entered) for WINDOW_MOUSE_ENTER/LEAVE events this
+-- drain — hover-focus surfaces (notification popups) act on it.
 pumpEventsTimeout :: Word32 -> [(Word32, Context)] -> Int
-                  -> IO (Bool, Bool, [(Word32, Bool)])
+                  -> IO (Bool, Bool, Bool, [(Word32, Bool)])
 pumpEventsTimeout userEv routes ms = alloca @SDL_Event $ \ev -> do
   -- the SAFE flavor: the unsafe FFI would freeze the capability for
   -- the whole wait and starve dbus-haskell's reply dispatch (SNI
@@ -213,14 +225,14 @@ pumpEventsTimeout userEv routes ms = alloca @SDL_Event $ \ev -> do
   -- serial-0 Error.Failed from the host library)
   got <- waitEventTimeoutSafe ev (i32 (max 0 (min ms maxBoundInt32)))
   if not got
-    then return (False, False, [])
-    else go ev False True []
+    then return (False, False, False, [])
+    else go ev False True False []
   where
     maxBoundInt32 = fromIntegral (maxBound :: Int32) :: Int
-    go ev sawQuit _sawAny hovers = do
+    go ev sawQuit _sawAny disp hovers = do
       evType <- peek (castPtr ev :: Ptr SDL_EventType)
       if evType == SDL_EVENT_QUIT
-        then next ev True hovers
+        then next ev True disp hovers
         else
           if evType /= SDL_EventType (fromIntegral userEv)
             then do
@@ -228,18 +240,30 @@ pumpEventsTimeout userEv routes ms = alloca @SDL_Event $ \ev -> do
               let edge | evType == SDL_EVENT_WINDOW_MOUSE_ENTER = [(wid, True)]
                        | evType == SDL_EVENT_WINDOW_MOUSE_LEAVE = [(wid, False)]
                        | otherwise = []
+                  disp' = disp || evType `elem` displayEvents
               case lookup (wid :: Word32) routes of
                 Just ctx -> do
                   Raw.setCurrentContext ctx
                   _ <- processEvent (castPtr ev)
                   return ()
                 Nothing -> return ()
-              next ev sawQuit (edge ++ hovers)
-            else next ev sawQuit hovers
-    next ev sawQuit hovers = do
+              next ev sawQuit disp' (edge ++ hovers)
+            else next ev sawQuit disp hovers
+    next ev sawQuit disp hovers = do
       pending <- pollEvent ev
-      if pending then go ev sawQuit True hovers
-                 else return (sawQuit, True, hovers)
+      if pending then go ev sawQuit True disp hovers
+                 else return (sawQuit, True, disp, hovers)
+    displayEvents =
+      [ SDL_EVENT_DISPLAY_ADDED
+      , SDL_EVENT_DISPLAY_REMOVED
+      , SDL_EVENT_DISPLAY_MOVED
+      , SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED
+      , SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
+      , SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED
+      , SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED
+      , SDL_EVENT_WINDOW_DISPLAY_CHANGED
+      , SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
+      ]
 
 -- | Register one application event type (SDL_RegisterEvents) for
 -- cross-thread wakeups of the render loop.

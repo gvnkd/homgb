@@ -11,6 +11,7 @@ module Homgb.Render
   , drawVolumeOsd
   , anyMenuOpen
   , anyTooltipOpen
+  , refreshMonitors
   ) where
 
 import Control.Concurrent.STM.TVar
@@ -43,7 +44,7 @@ import qualified DearImGui.Raw as Raw
 import qualified DearImGui.Raw.DrawList as DrawList
 
 import Homgb.Backend (BarUpkeep(..), bkBarActions, bkBarUpkeep
-  , bkHideSurface, bkMoveSurface, bkPollPointer, bkPressEdge
+  , bkHideSurface, bkMonitors, bkMoveSurface, bkPollPointer, bkPressEdge
   , bkShowSurface, bkUpdateStrut)
 import Homgb.Bar (BarSection(..), safeCalcTextSize)
 import Homgb.Battery (pollBattery)
@@ -81,7 +82,24 @@ data Upkeep = Upkeep
   , upVolChanged :: Bool
     -- ^ the PipeWire volume state TVar was written since the last
     --   frame (volume commands AND external mixer changes)
+  , upMonChanged :: Bool
+    -- ^ the slow monitor re-poll (same 5s cadence as the bar re-sync)
+    --   saw different display geometry — an output scale/mode change
+    --   the SDL display events missed
   }
+
+-- | Re-read the backend's monitor list into appMonitors. Returns True
+-- when the geometry actually changed (the render loop then redraws so
+-- the bar/tooltip/menu/popup placement converge on the new sizes).
+-- Main/render thread only: X11 queries Xinerama on the tray display,
+-- Wayland enumerates SDL displays.
+refreshMonitors :: AppState -> IO Bool
+refreshMonitors app = do
+  ms <- bkMonitors (appBackend app)
+  old <- readTVarIO (appMonitors app)
+  let changed = ms /= old
+  when changed $ atomically $ writeTVar (appMonitors app) ms
+  return changed
 
 -- | Per-iteration state maintenance, all deadline/event-driven:
 -- popup expiry (checked when the loop wakes), the XKB group poll on
@@ -150,6 +168,13 @@ frameUpkeep app = do
   nowTick <- getPOSIXTime
   dirty <- readTVarIO (appBarDirty app)
   lastBar <- readTVarIO (appBarTick app)
+  -- display geometry safety re-poll, same cadence as the bar re-sync:
+  -- catches output scale/mode changes the SDL display events missed
+  -- (belt and braces; mainLoop also refreshes immediately on a
+  -- display event)
+  monChanged <- if not dirty && nowTick - lastBar > 5
+    then refreshMonitors app
+    else return False
   (barChanged, kbFocusChanged) <-
     if dirty || nowTick - lastBar > 5
       then do
@@ -171,19 +196,20 @@ frameUpkeep app = do
     , upBatChanged = batChanged
     , upPointerMoved = pointerMoved
     , upVolChanged = volChanged
+    , upMonChanged = monChanged
     }
 
 -- | Pick the monitor a surface lives on: the configured index, or the
 -- one containing the pointer when follow-mouse is set.
 monitorFor :: AppState -> Config -> (Config -> Int) -> (Config -> Bool)
            -> IO Monitor
-monitorFor app cfg idxOf followOf =
-  let ms = appMonitors app
-  in if followOf cfg
-       then do
-         p <- readTVarIO (appPointer app)
-         return (monitorAt ms p)
-       else return (clampMonitor ms (idxOf cfg))
+monitorFor app cfg idxOf followOf = do
+  ms <- readTVarIO (appMonitors app)
+  if followOf cfg
+    then do
+      p <- readTVarIO (appPointer app)
+      return (monitorAt ms p)
+    else return (clampMonitor ms (idxOf cfg))
 
 -- | Draw the tray surface and shrink-wrap/position its SDL window at
 -- the configured screen corner.
@@ -350,9 +376,10 @@ drawMenusSurface app = do
     Just f -> do
       -- keep the whole menu on its monitor: with the tray at the right
       -- edge the cursor-anchored position would push the surface off
+      ms <- readTVarIO (appMonitors app)
       let (px, py) = mfRootPos f
           (mw, mh) = mfSize f
-          mon = monitorAt (appMonitors app) (floor px, floor py)
+          mon = monitorAt ms (floor px, floor py)
           (bx, by) = (monX mon, monY mon)
           (bw, bh) = (monW mon, monH mon)
           x = if floor px + ceiling mw > bx + bw - 4
@@ -384,8 +411,9 @@ drawTooltipSurface app = do
   now <- getPOSIXTime
   case mTip of
     Just tip | tooltipLive tip now -> do
+      ms <- readTVarIO (appMonitors app)
       let theme = appTheme app
-          mon = monitorAt (appMonitors app) (tiRootX tip, tiRootY tip)
+          mon = monitorAt ms (tiRootX tip, tiRootY tip)
           lines' = tiLines tip
       -- fully analytic sizing: auto-fit heights cannot be read
       -- mid-frame reliably, so compute the wrapped height ourselves

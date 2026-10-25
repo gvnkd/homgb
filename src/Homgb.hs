@@ -184,8 +184,12 @@ mainLoop app = do
   deadline <- nextDeadline app
   now0 <- getPOSIXTime
   let waitMs = max 1 (ceiling ((deadline - now0) * 1000))
-  (shouldQuit, sawEvents, hovers) <- SDL3.pumpEventsTimeout (appUserEvent app)
-    (eventRoutes app) waitMs
+  (shouldQuit, sawEvents, sawDisplay, hovers) <- SDL3.pumpEventsTimeout
+    (appUserEvent app) (eventRoutes app) waitMs
+  -- an output event (wlr-randr scale/mode, monitor hotplug): re-read
+  -- the monitor list NOW so this iteration's renders place surfaces at
+  -- the new logical geometry
+  dispChanged <- if sawDisplay then refreshMonitors app else return False
   -- hover-focus edges for the notification popups (X11: pointer enter
   -- activates the popup surface, leave returns focus to the app)
   let popSurf = surfacesPopups (appSurfaces app)
@@ -211,6 +215,7 @@ mainLoop app = do
         changed = sawEvents
           || upExpired up || upKbChanged up || upBarChanged up
           || upBatChanged up || upPointerMoved up || popUnmeasured
+          || dispChanged || upMonChanged up
     -- an open menu runs its own ~20Hz poll loop (outside-click close
     -- detection via XQueryPointer edges in renderMenus): it must
     -- render on the menu DEADLINE (nextDeadline adds 50ms), not only

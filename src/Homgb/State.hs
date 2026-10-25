@@ -43,8 +43,12 @@ data AppState = AppState
   , appSurfaces :: Surfaces
   , appScreenSize :: (Int, Int)
     -- ^ primary X screen size, fallback monitor geometry
-  , appMonitors :: [Monitor]
-    -- ^ Xinerama monitor list (single entry on single-screen setups)
+  , appMonitors :: TVar [Monitor]
+    -- ^ Xinerama monitor list (single entry on single-screen setups);
+    -- a TVar because the render loop re-reads it on SDL display-change
+    -- events and on a slow safety poll (wlr-randr scale changes shrink
+    -- the logical output — every geometry consumer must see the new
+    -- list on the next render)
   , appPointer :: TVar (Int, Int)
     -- ^ last polled pointer root coordinates (for follow-mouse)
   , appPointerProbe :: TVar POSIXTime
@@ -80,6 +84,7 @@ initialAppState :: Backend -> TVar NotifyState -> TrayEnv -> Maybe KbUi
 initialAppState backend tState tray kb bat vol surfaces screenSize monitors theme centerVisible barDirty userEv wake = do
   textures <- newTVarIO Map.empty
   heights <- newTVarIO Map.empty
+  mons <- newTVarIO monitors
   pointer <- newTVarIO (0, 0)
   pointerProbe <- newTVarIO 0
   bar <- newBarState
@@ -99,7 +104,7 @@ initialAppState backend tState tray kb bat vol surfaces screenSize monitors them
     , appVolume = vol
     , appSurfaces = surfaces
     , appScreenSize = screenSize
-    , appMonitors = monitors
+    , appMonitors = mons
     , appPointer = pointer
     , appPointerProbe = pointerProbe
     , appBar = bar
