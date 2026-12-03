@@ -17,6 +17,45 @@
 
 # homgb
 
+## Host-update fallout: EGL glibc mismatch + river 0.5.2 center-float (2026-12-03)
+
+- "SDL error: Could not get EGL display" (and "Couldn't find matching
+  GLX visual" on X11) after a NixOS host update: nixpkgs libglvnd
+  hardcodes /run/opengl-driver as its vendor path; the host's mesa
+  26.3.1 is built against glibc 2.44 while the devshell runs 2.42 →
+  dlopen(libEGL_mesa) fails with undefined __pointer_chk_guard
+  @GLIBC_PRIVATE, glvnd ends up with ZERO vendors (probe:
+  eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS) returns ""). FIX
+  (flake.nix devShell): __EGL_VENDOR_LIBRARY_FILENAMES =
+  ${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json + pkgs.mesa in
+  LD_LIBRARY_PATH (libGLX_mesa.so.0 resolves there before glvnd's
+  compiled-in /run/opengl-driver fallback). Pins GL vendors to the
+  devshell's own mesa — immune to future host updates. Diagnose with a
+  30-line eglGetDisplay probe + strace openat, NOT ldd (the vendor lib
+  dlopens fine standalone; its glibc-2.44 librt is what breaks).
+- PANEL CENTER-FLOAT REGRESSION: river 0.5.2 (host update; was 0.4.5)
+  RECYCLES window object ids immediately — a restarted homgb's
+  homgb-tray got the dead window's exact id (#4278190090 every run),
+  defeating the e613a80 fork fix (sApplied compares rect AND window
+  object → same rect + recycled id = "already placed", while the
+  manage-hook doFloat re-centers the new window: bar top-left corner
+  lands at (0, (1800-54)/2) = mid-screen). WM log signature:
+  "applySurfaces: want=2 placed=1..2" but ZERO "dbus: moved/floated"
+  lines. FIX (homgb-side, chosen over a fork patch + nixos-rebuild +
+  re-login): placement PRIMING in Backend/Wayland.moveSurface — first
+  placement of each surface sends a 1px-TALLER rect (numerically
+  different from anything sApplied can hold, visually identical), the
+  real rect 400ms later from a forkIO thread (the delay matters:
+  back-to-back sends coalesce in the WM — both applySurfaces runs
+  would see only the final sSurfaces entry). bkHideSurface re-arms
+  (SDL Wayland hideWindow destroys the xdg_toplevel → re-show = new
+  river window). Verified in session.log: every start/OSD-show logs
+  prime (h+1) then real (h) "moved" pairs. waylandBackend is now
+  WmClient -> IO Backend (owns the primes TVar).
+- bar.hdr-tune defaults FALSE and the user's config.yml lacked the key
+  → "HDR widget missing" was config, not code. Enabled in
+  ~/.config/homgb/config.yml.
+
 ## SIGSEGV in ImGui::FindRenderedTextEnd + panel center-float (2026-10-22)
 
 - CRASH ROOT CAUSE (core-verified via coredumpctl+gdb): ANY empty Text

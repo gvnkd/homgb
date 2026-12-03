@@ -16,9 +16,11 @@
 -- only).
 module Homgb.Backend.Wayland (waylandBackend) where
 
+import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.STM (atomically)
-import Control.Concurrent.STM.TVar (TVar, modifyTVar', readTVarIO, writeTVar)
-import Control.Monad (unless)
+import Control.Concurrent.STM.TVar (TVar, modifyTVar', newTVarIO, readTVar
+  , readTVarIO, writeTVar)
+import Control.Monad (unless, void)
 import Data.Bits ((.&.))
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -58,33 +60,41 @@ stackOrderOf "homgb-tooltip" = 4
 stackOrderOf "homgb-menu" = 5
 stackOrderOf _ = 1
 
-waylandBackend :: WmClient -> Backend
-waylandBackend wc = Backend
-  { bkName = "wayland"
-  , bkScreenSize = primarySize
-  , bkMonitors = sdlMonitors
-  , bkTagSurface = \_ _ -> return ()
-    -- the Wayland app_id was set at SDL window creation from the
-    -- surface name; there is nothing to tag afterwards
-  , bkShowSurface = SDL3.showWindow . sWindow
-  , bkHideSurface = SDL3.hideWindow . sWindow
-  , bkStartEmbedHost = \_ _ _ -> return ()
-    -- SNI-only under Wayland: no XEmbed protocol exists (design
-    -- decision, design_docs/wayland.md)
-  , bkStartBarEvents = \_ _ -> return ()
-    -- the WM client sets the dirty flag from its signal handlers
-  , bkBarUpkeep = barUpkeep wc
-  , bkBarActions = waylandBarActions wc
-  , bkUpdateStrut = recordStrut
-  , bkMoveSurface = moveSurface wc
-  , bkPollPointer = sdlPointer
-  , bkPressEdge = pressEdgeSDL
-  , bkSurfaceHover = \_ _ -> return ()
-    -- the WM's focus guard owns panel focus; hover-focus would need a
-    -- WM-side decision, not a client request
-  , bkStartKeyboard = \_ _ -> return (Just (wmKbUi wc))
-  , bkFocusedAppId = snd <$> readTVarIO (wcFocus wc)
-  }
+waylandBackend :: WmClient -> IO Backend
+waylandBackend wc = do
+  primes <- newTVarIO Map.empty
+  return Backend
+    { bkName = "wayland"
+    , bkScreenSize = primarySize
+    , bkMonitors = sdlMonitors
+    , bkTagSurface = \_ _ -> return ()
+      -- the Wayland app_id was set at SDL window creation from the
+      -- surface name; there is nothing to tag afterwards
+    , bkShowSurface = SDL3.showWindow . sWindow
+    , bkHideSurface = \surf -> do
+        SDL3.hideWindow (sWindow surf)
+        -- SDL's Wayland hideWindow DESTROYS the xdg_toplevel: a re-shown
+        -- surface is a brand-new river window (object ids recycle), so
+        -- its next placement must re-prime (see moveSurface)
+        atomically $ modifyTVar' primes
+          (Map.adjust (\sp -> sp { spPhase = Unprimed }) (sName surf))
+    , bkStartEmbedHost = \_ _ _ -> return ()
+      -- SNI-only under Wayland: no XEmbed protocol exists (design
+      -- decision, design_docs/wayland.md)
+    , bkStartBarEvents = \_ _ -> return ()
+      -- the WM client sets the dirty flag from its signal handlers
+    , bkBarUpkeep = barUpkeep wc
+    , bkBarActions = waylandBarActions wc
+    , bkUpdateStrut = recordStrut
+    , bkMoveSurface = moveSurface wc primes
+    , bkPollPointer = sdlPointer
+    , bkPressEdge = pressEdgeSDL
+    , bkSurfaceHover = \_ _ -> return ()
+      -- the WM's focus guard owns panel focus; hover-focus would need a
+      -- WM-side decision, not a client request
+    , bkStartKeyboard = \_ _ -> return (Just (wmKbUi wc))
+    , bkFocusedAppId = snd <$> readTVarIO (wcFocus wc)
+    }
 
 -- | Button-edge detection from SDL state: button events reach SDL
 -- for homgb's own surfaces (the only place a menu interaction can
@@ -184,10 +194,70 @@ recordStrut :: Bool -> TVar (Maybe (Int, Int, Int)) -> Surface -> Monitor -> Int
 recordStrut _enabled tv _surf mon depth =
   atomically $ writeTVar tv (Just (depth, monX mon, monX mon + monW mon - 1))
 
-moveSurface :: WmClient -> Surface -> Int -> Int -> IO ()
-moveSurface wc surf x y = do
+-- | Placement priming (river 0.5.2 workaround). The WM's applySurfaces
+-- change-suppression skips a re-place when BOTH the rect and the river
+-- window object match its sApplied entry — but river 0.5.2 recycles
+-- window object ids immediately, so a restarted homgb's surface (same
+-- rect, recycled id) is never re-placed and keeps the manage hook's
+-- centered float: the "panel at screen center" bug. (On river 0.4.5
+-- ids never recycled, so the object compare always forced the move.)
+--
+-- Defeat it client-side: the first placement of each surface sends a
+-- 1px-taller rect (visually identical, numerically different from any
+-- rect the WM can have applied), then the real rect 400ms later — the
+-- two sends are separate dbus calls, each triggering the WM's
+-- applySurfaces, and each differs from the previously applied rect, so
+-- the real rect always lands. The delay is what makes it robust:
+-- back-to-back sends could coalesce in the WM (both applySurfaces runs
+-- would see only the final sSurfaces entry). bkHideSurface re-arms
+-- priming because a re-shown surface is a new river window.
+data PrimePhase = Unprimed | Priming | Primed deriving (Eq)
+
+data SurfacePlacement = SurfacePlacement
+  { spPhase :: PrimePhase
+  , spRect :: (Int, Int, Int, Int)
+    -- ^ latest requested x y w h; the delayed real send uses the
+    -- freshest one (a popup may move while its prime is pending)
+  }
+
+data PrimeAction = SendReal | Skip | Prime
+
+moveSurface :: WmClient -> TVar (Map.Map String SurfacePlacement)
+            -> Surface -> Int -> Int -> IO ()
+moveSurface wc primes surf x y = do
   V2 w h <- surfaceWindowSize surf
-  wmPlaceSurface wc (sName surf) x y w h (stackOrderOf (sName surf))
+  let name = sName surf
+      send (rx, ry, rw, rh) =
+        wmPlaceSurface wc name rx ry rw rh (stackOrderOf name)
+  act <- atomically $ do
+    m <- readTVar primes
+    case Map.lookup name m of
+      Just sp | spPhase sp == Primed -> return SendReal
+      Just sp | spPhase sp == Priming -> do
+        writeTVar primes (Map.insert name (sp { spRect = (x, y, w, h) }) m)
+        return Skip
+      _ -> do
+        writeTVar primes (Map.insert name
+          (SurfacePlacement Priming (x, y, w, h)) m)
+        return Prime
+  case act of
+    SendReal -> send (x, y, w, h)
+    Skip -> return ()
+    Prime -> do
+      send (x, y, w, h + 1)
+      void $ forkIO $ do
+        threadDelay 400000
+        -- flip to Primed and grab the freshest rect in one step, so a
+        -- render-thread move racing the wakeup is either recorded (and
+        -- sent here) or sent directly, never swallowed
+        real <- atomically $ do
+          m <- readTVar primes
+          let sp = Map.findWithDefault
+                (SurfacePlacement Primed (x, y, w, h)) name m
+          writeTVar primes
+            (Map.insert name (sp { spPhase = Primed }) m)
+          return (spRect sp)
+        send real
 
 -- | SDL display enumeration (main thread only — called at startup).
 sdlMonitors :: IO [Monitor]

@@ -127,7 +127,7 @@ selectBackend mDpy barDirty wake kbPerApp = do
       Nothing -> die
         "homgb: no X display (DISPLAY not set); set HOMGB_BACKEND=wayland"
   where
-    wayland = waylandBackend <$> startWmClient barDirty wake kbPerApp
+    wayland = startWmClient barDirty wake kbPerApp >>= waylandBackend
 
 requireX11 :: Maybe Display -> IO Backend
 requireX11 (Just dpy) = do
