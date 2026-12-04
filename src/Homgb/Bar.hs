@@ -25,6 +25,7 @@ module Homgb.Bar
   , x11BarActions
   , newBarState
   , refreshBar
+  , stripCoveredBy
   , startBarEvents
   , renderBar
   , renderWorkspaces
@@ -185,17 +186,14 @@ refreshBar dpy mStrut st = do
                      (atoms !! 7) (atoms !! 8) (atoms !! 9)
                      (barPid old) cur wxid)
   let wins = map fst winPairs
-      covered = case mStrut of
-        Just (depth, sx0, sx1) ->
-          any (\(_, (wx, wy, ww, wh)) -> intersects (sx0, sx1, depth) (wx, wy, ww, wh)) winPairs
-        Nothing -> False
+      covered = stripCoveredBy mStrut (map snd winPairs)
   dbg <- lookupEnv "HOMGB_DEBUG"
   case dbg of
     Just _ | covered -> hPutStrLn stderr $ "bar covered by: "
       ++ show [ (wxid, (wx, wy, ww, wh))
               | (WinInfo wxid _, (wx, wy, ww, wh)) <- winPairs
               , maybe False (\(depth, sx0, sx1) ->
-                  intersects (sx0, sx1, depth) (wx, wy, ww, wh)) mStrut ]
+                  intersectsStrip sx0 sx1 depth (wx, wy, ww, wh)) mStrut ]
     _ -> return ()
   atomically $ writeTVar st old
     { barCurrent = cur
@@ -204,10 +202,20 @@ refreshBar dpy mStrut st = do
     , barWindows = wins
     , barCovered = covered
     }
-  where
-    intersects (sx0, sx1, depth) (wx, wy, ww, wh) =
-      wx < sx1 + 1 && wx + fromIntegral ww > sx0
-        && wy < depth && wy + fromIntegral wh > (0 :: Int)
+
+-- | Does any window rect intersect the bar's reserved strip (strut
+-- depth, x0, x1)? Both backends answer the auto-hide question with
+-- this: X11 from EWMH geometries, Wayland from the WM's placement
+-- report (ToggleStruts/ToggleGap drops the reserved gap, so a window
+-- tiling over the strip is what hides the bar).
+stripCoveredBy :: Maybe (Int, Int, Int) -> [(Int, Int, Int, Int)] -> Bool
+stripCoveredBy mStrut rects = case mStrut of
+  Just (depth, sx0, sx1) -> any (intersectsStrip sx0 sx1 depth) rects
+  Nothing -> False
+
+intersectsStrip :: Int -> Int -> Int -> (Int, Int, Int, Int) -> Bool
+intersectsStrip sx0 sx1 depth (wx, wy, ww, wh) =
+  wx < sx1 + 1 && wx + ww > sx0 && wy < depth && wy + wh > 0
 
 readOneDef :: Display -> Atom -> Window -> Int -> IO Int
 readOneDef dpy atom win def = do

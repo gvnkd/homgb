@@ -7,10 +7,11 @@
 -- placement go out as method calls.
 --
 -- Wire shapes (design_docs/wayland.md):
---   WorkspacesChanged a(ssb)   (name, current, nonEmpty) — ORDERED
---   WindowsChanged    a(ssssb) (id, title, appId, workspace, focused)
---   FocusChanged      (ss)     (title, appId)
---   LayoutChanged     (ias)    (group, names)
+--   WorkspacesChanged a(ssb)         (name, current, nonEmpty) — ORDERED
+--   WindowsChanged    a(ssssbiiii)   (id, title, appId, workspace,
+--                                     focused, x, y, w, h)
+--   FocusChanged      (ss)           (title, appId)
+--   LayoutChanged     (ias)          (group, names)
 module Homgb.Wayland.WmClient
   ( WmClient(..)
   , startWmClient
@@ -53,7 +54,10 @@ data WmClient = WmClient
   , wcWake :: IO ()
     -- ^ wake the render loop after signal-driven TVar writes
   , wcWorkspaces :: TVar [(T.Text, Bool, Bool)]
-  , wcWindows :: TVar [(T.Text, T.Text, T.Text, T.Text, Bool)]
+  , wcWindows :: TVar [(T.Text, T.Text, T.Text, T.Text, Bool, Int32, Int32, Int32, Int32)]
+    -- ^ (id, title, appId, workspace, focused, x, y, w, h) — the
+    -- geometry is the WM's last placement, needed for the bar's
+    -- covered-by-a-window auto-hide (ToggleGap)
   , wcFocus :: TVar (T.Text, T.Text)
   , wcLayout :: TVar LayoutState
   , wcPseudoIds :: TVar (Map T.Text Word64)

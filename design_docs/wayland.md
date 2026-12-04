@@ -76,10 +76,13 @@ pushed as signals; homgb never polls.
 Signals (xmonad -> homgb):
 
 - `WorkspacesChanged a{s(bb)}` — name -> (current, nonEmpty)
-- `WindowsChanged a(ssssb)`: identifier, title, app_id, workspace,
-  focused — full list on any change (homgb diffs, as it does today);
-  identifier is river's stable window identifier (a hex string), never
-  the recycled object id
+- `WindowsChanged a(ssssbiiii)`: identifier, title, app_id, workspace,
+  focused, x, y, w, h — full list on any change (homgb diffs, as it
+  does today); identifier is river's stable window identifier (a hex
+  string), never the recycled object id. Geometry is the last layout
+  run's placement ((0,0,0,0) before the first); homgb's bar uses it to
+  auto-hide when a window tiles over its strip (ToggleGap/fullscreen —
+  no struts exist on Wayland to consult)
 - `LayoutChanged (ias)`: current group index, layout names
 - `FocusChanged (ss)`: title, app_id of the focused window ("" when
   none)

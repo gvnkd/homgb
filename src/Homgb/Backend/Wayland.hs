@@ -9,7 +9,8 @@
 -- identified by the SDL window's Wayland app_id, set at creation from
 -- the surface name), X map/unmap shims (visibility is SDL state),
 -- struts (the WM's layout reserves the strip; this backend only
--- records the rect so popups place below the bar), stacking
+-- records the rect so popups place below the bar and the covered-by-
+-- a-window auto-hide can test window placements against it), stacking
 -- re-asserts (PlaceSurface stackOrder is a standing request the WM
 -- re-applies), window positioning (clients cannot position on
 -- Wayland; bkMoveSurface asks the WM), and the XEmbed host (SNI
@@ -41,7 +42,7 @@ import SDL3.Sys.Mouse
 import SDL3.Sys.Video (getDisplayBounds, getDisplays)
 
 import Homgb.Backend
-import Homgb.Bar (BarActions(..), BarState(..), WinInfo(..))
+import Homgb.Bar (BarActions(..), BarState(..), WinInfo(..), stripCoveredBy)
 import Homgb.Monitors (Monitor(..))
 import Homgb.Surface (Surface(..), surfaceWindowSize)
 import Homgb.Tray (TrayEnv(..), reapZombieItems)
@@ -125,9 +126,10 @@ barUpkeep :: WmClient -> BarUpkeep -> IO (Bool, Bool)
 barUpkeep wc bu = do
   ws <- readTVarIO (wcWorkspaces wc)
   wins <- readTVarIO (wcWindows wc)
+  mStrut <- readTVarIO (buStrut bu)
   -- pseudo xids for every known identifier (assigns new ones in
   -- first-seen order)
-  resolved <- resolvePseudoIds wc [ ident | (ident, _, _, _, _) <- wins ]
+  resolved <- resolvePseudoIds wc [ ident | (ident, _, _, _, _, _, _, _, _) <- wins ]
   let pseudoOf = Map.fromList resolved
       names = [ n | (n, _, _) <- ws ]
       cur = case [ i | (i, (_, c, _)) <- zip [0 :: Int ..] ws, c ] of
@@ -136,28 +138,44 @@ barUpkeep wc bu = do
       currentWs = case drop cur names of
         (n:_) -> n
         [] -> ""
-      isOwn appId = "homgb-" `T.isPrefixOf` appId
+      -- own surfaces: SDL3 wayland gives every toplevel the FIRST
+      -- window's app_id ("homgb", the main window), the surface name
+      -- only survives in the title — so match both (the same
+      -- app_id-or-title rule the WM's applySurfaces uses)
+      isOwn appId title = appId == "homgb"
+        || "homgb-" `T.isPrefixOf` appId
+        || "homgb-" `T.isPrefixOf` title
       barWins =
         [ WinInfo (fromIntegral (pseudoOf Map.! ident)) title
-        | (ident, title, appId, wWs, _) <- wins
+        | (ident, title, appId, wWs, _, _, _, _, _) <- wins
         , wWs == currentWs
         , not (T.null title)
           -- the WM reports unknown titles as "" (e.g. between map and
           -- the title event): parity with the X11 EWMH filter, and a
           -- "" label must never reach the bar's text measurement
-        , not (isOwn appId)
+        , not (isOwn appId title)
         ]
       focusedXid =
         [ fromIntegral (pseudoOf Map.! ident)
-        | (ident, _, _, _, True) <- wins ]
+        | (ident, _, _, _, True, _, _, _, _) <- wins ]
+      -- the same auto-hide rule as X11: a current-workspace window
+      -- tiling over the bar's strip (ToggleGap drops the reserved
+      -- gap; fullscreen) hides the bar. Geometry comes from the WM's
+      -- WindowsChanged placements — no struts exist to consult.
+      covered = stripCoveredBy mStrut
+        [ (fromIntegral x, fromIntegral y, fromIntegral w, fromIntegral h)
+        | (_, title, appId, wWs, _, x, y, w, h) <- wins
+        , wWs == currentWs
+        , not (T.null title)
+        , not (isOwn appId title)
+        ]
       newBar = BarState
         { barPid = 0
         , barCurrent = cur
         , barNames = names
         , barActiveWindow = fromMaybe 0 (listToMaybe' focusedXid)
         , barWindows = barWins
-        , barCovered = False
-          -- the WM's layout reserves the strip; nothing tiles over it
+        , barCovered = covered
         }
   oldBar <- readTVarIO (buBar bu)
   atomically $ writeTVar (buBar bu) newBar

@@ -17,6 +17,40 @@
 
 # homgb
 
+## Wayland bar auto-hide on ToggleGap (2026-12-04, uncommitted)
+
+- BUG: on Wayland the bar stayed on screen when xmonad's ToggleGap
+  dropped the reserved strip — the Wayland barUpkeep hardcoded
+  barCovered=False ("the WM reserves the strip"), true only until
+  ToggleGap/fullscreen tiles a window over it. X11 already auto-hid
+  via EWMH geometry vs the strut rect.
+- FIX (wire change, BOTH ends must move together): WindowsChanged
+  a(ssssb) -> a(ssssbiiii) (+x,y,w,h from the fork's riverPlacements,
+  (0,0,0,0) when not yet placed; dbus-haskell does tuples to 15).
+  homgb's Wayland barUpkeep now computes covered with the SAME rule as
+  X11, factored into Homgb.Bar.stripCoveredBy. Old homgb vs new WM
+  (or vice versa) just logs "failed to parse WindowsChanged" and the
+  bar shows no workspaces — pin fork+homgb together.
+- LATENT BUG EXPOSED: SDL3 wayland gives EVERY toplevel the FIRST
+  window's app_id ("homgb", the main window) — SDL_PROP_WINDOW_CREATE
+  _APP_ID is ignored; the surface name survives only in the TITLE.
+  The old isOwn (appId "homgb-" prefix) therefore matched NOTHING:
+  own surfaces leaked into barWins (invisible only because
+  bar.windows=false) and, worse, the tray counted as covering its own
+  strip -> hide/show flip-flop at ~9Hz (SDL hide DESTROYS the
+  toplevel; each re-show is a new river window). isOwn now matches
+  appId=="homgb" OR "homgb-" prefix on appId OR title — the same
+  app_id-or-title rule the fork's applySurfaces uses.
+- VERIFIED e2e (headless river + river-dbus-spec + real homgb + foot,
+  private dbus): 0 parse errors; bar stable alone; foot tiled at
+  (0,0) -> tray window destroyed within ~100ms; foot closed -> tray
+  re-mapped. fork tests/headless-dbus.sh 9/9. Xvfb/Xephyr segfault on
+  this host (amdgpu probe in the nested server even with
+  LIBGL_ALWAYS_SOFTWARE) — bwrap --tmpfs /dev/dri fixes Xvfb, but
+  ~/.xmonad/xmonad-x86_64-linux is the RIVER fork build (no X11
+  xmonad binary on this box), so X11-side testing needs a real X
+  session.
+
 ## Host-update fallout: EGL glibc mismatch + river 0.5.2 center-float (2026-12-03)
 
 - "SDL error: Could not get EGL display" (and "Couldn't find matching

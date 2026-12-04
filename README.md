@@ -35,8 +35,9 @@ and layout indicators with a single immediate-mode application.
   width), optional taskbar (`bar.windows`), tray icons, layout
   indicator, clock (`HH:MM`), date (`dd.mm`) — event-driven (X event
   listener, no polling), auto-hide when a window covers the strip
-  (ToggleStruts/fullscreen), `_NET_WM_STRUT_PARTIAL` for
-  `avoidStruts`.
+  (ToggleStruts/ToggleGap/fullscreen; on X11 via
+  `_NET_WM_STRUT_PARTIAL` for `avoidStruts`, on Wayland via the WM's
+  window-placement report).
 - **Theming** — `theme:` config section: fonts (fontconfig family or
   path, per-widget sizing, merged fallback chain for emoji/Nerd Font
   icons, Cyrillic glyph ranges), hex colors (`#RRGGBB[AA]`), tray
